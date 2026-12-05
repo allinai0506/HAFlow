@@ -77,6 +77,25 @@ def test_try_auto_rebase_candidate_succeeds_cleanly_and_aborts_on_conflict(tmp_p
     anc = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", dev_tip, res["new_sha"]], capture_output=True)
     assert anc.returncode == 0
 
+    from herdr.launch_baseline import auto_rebase_stale_workflow
+    from herdr.state_store import SQLiteStateStore
+
+    store = SQLiteStateStore(db_path=tmp_path / "state.db")
+    workflow_id = "wf-rebase"
+    store.save_workflow({"workflow_id": workflow_id, "status": "running", "execution_id": "exec-rebase"})
+    original = store.record_event("candidate_frozen", {"candidate_sha": cand_sha}, workflow_id=workflow_id,
+                                  source="critical-path-scheduler")
+    rebased = auto_rebase_stale_workflow(store, workflow_id, repo, cand_sha, "dev", "review")
+    assert rebased and rebased != cand_sha
+    reopened = SQLiteStateStore(db_path=store.db_path)
+    current = reopened.get_workflow(workflow_id)
+    assert current["candidate_sha"] == rebased
+    assert current["candidate_episode_id"] > original["id"]
+    receipts = reopened.list_events(workflow_id=workflow_id, event_type="candidate_auto_rebased")
+    assert [receipt["payload"] for receipt in receipts] == [
+        {"old_sha": cand_sha, "new_sha": rebased, "base_tip": dev_tip}
+    ]
+
     # Now advance origin/dev on feat.txt to force conflict
     (other / "feat.txt").write_text("conflicting\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(other), "add", "feat.txt"], check=True, capture_output=True)
@@ -125,3 +144,23 @@ def test_auto_rebase_stale_workflow_rejects_concurrent_candidate_change(tmp_path
     res = lb.auto_rebase_stale_workflow(store, "wf-rb-cas", str(repo), sha_old, "dev", "cleanroom_test")
     assert res is None
     assert store.get_workflow("wf-rb-cas")["candidate_sha"] == sha_concurrent
+
+
+def test_auto_rebase_no_op_preserves_candidate_episode(tmp_path):
+    from herdr.launch_baseline import auto_rebase_stale_workflow
+    from herdr.state_store import SQLiteStateStore
+
+    repo, _ = _init_repo_with_bare_remote(tmp_path)
+    sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    store = SQLiteStateStore(db_path=tmp_path / "state.db")
+    workflow_id = "wf-noop"
+    store.save_workflow({"workflow_id": workflow_id, "status": "running", "execution_id": "exec-noop"})
+    original = store.record_event("candidate_frozen", {"candidate_sha": sha}, workflow_id=workflow_id,
+                                  source="critical-path-scheduler")
+
+    result = auto_rebase_stale_workflow(store, workflow_id, repo, sha, "dev", "review")
+
+    assert result is None
+    assert store.get_workflow(workflow_id)["candidate_episode_id"] == original["id"]
+    assert len(store.list_events(workflow_id=workflow_id, event_type="candidate_frozen")) == 1
+    assert not store.list_events(workflow_id=workflow_id, event_type="candidate_auto_rebased")

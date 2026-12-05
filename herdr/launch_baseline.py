@@ -310,6 +310,10 @@ def auto_rebase_stale_workflow(store, workflow_id, project_root, candidate_sha, 
         rb = try_auto_rebase_candidate(project_root, stale_sha, base_branch=base_branch or "dev")
         if not (rb.get("ok") and rb.get("new_sha")):
             return None
+        # Stale launch output does not prove this frozen commit still needs rebase.
+        # A no-op must keep its episode so existing verification stays bound.
+        if rb["new_sha"] == stale_sha:
+            return None
 
         with recovery_store._transaction(store.db_path) as conn:
             fresh_wf, _, _ = recovery_store._snapshot(conn, workflow_id)
