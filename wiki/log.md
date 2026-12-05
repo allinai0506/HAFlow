@@ -4626,3 +4626,8 @@ C13b最终：66相邻passed/3子测试（32.93s）；最新main4cca57e合并后�
   - `tests/test_linear_connector.py#test_canonical_auth_ref_prevents_environment_lookup_collision`
   - `docs/walkthroughs/linear-connector-v1.md`
   - `docs/lessons/lessons-learned.md`
+
+## [2026-12-05] Fix | 自动 rebase 不为同一候选创建新一轮
+
+- Git 未生成新提交时保留已有候选 episode，不写新的冻结事件或恢复成功回执。真正的候选变化仍在同一事务中写入事实与回执。
+- Evidence: `herdr/launch_baseline.py#auto_rebase_stale_workflow`；`tests/test_auto_rebase_and_clean_pr_push.py#test_auto_rebase_no_op_preserves_candidate_episode`。
